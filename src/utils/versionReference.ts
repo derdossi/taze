@@ -52,9 +52,12 @@ export function compareVersionReferences(a: ParsedVersionReference, b: ParsedVer
 
 /**
  * Render `version` using the prefix and numeric granularity of `template`, so
- * `22` -> `24` stays major-only and `v22.14.0` -> `v24.1.0` stays full.
+ * `22` -> `24` stays major-only and `v22.14.0` -> `v24.1.0` stays full. A
+ * prerelease is written in full, as it has no shorter form.
  */
 export function formatVersionReference(version: ParsedVersionReference, template: ParsedVersionReference): string {
+  if (version.prerelease)
+    return `${template.prefix}${version.raw.replace(/^v/, '')}`
   const numeric = [version.major, version.minor, version.patch].slice(0, template.segments).join('.')
   return `${template.prefix}${numeric}`
 }

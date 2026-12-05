@@ -87,8 +87,12 @@ describe('version reference parsing', () => {
 
   it('selects prerelease targets by semver precedence', () => {
     const versions = ['v25.0.0-rc.1', 'v25.0.0-rc.9', 'v25.0.0-rc.10']
-    expect(selectVersionTarget('v25.0.0-rc.1', versions, 'default')).toMatchObject({ resolvedVersion: 'v25.0.0-rc.10' })
-    expect(selectVersionTarget('v25.0.0-rc.1', [...versions, 'v25.0.0'], 'default')).toMatchObject({ resolvedVersion: 'v25.0.0' })
+    expect(selectVersionTarget('v25.0.0-rc.1', versions, 'default'))
+      .toEqual({ target: 'v25.0.0-rc.10', resolvedVersion: 'v25.0.0-rc.10' })
+    expect(selectVersionTarget('25.0.0-rc.1', versions, 'default'))
+      .toEqual({ target: '25.0.0-rc.10', resolvedVersion: 'v25.0.0-rc.10' })
+    expect(selectVersionTarget('v25.0.0-rc.1', [...versions, 'v25.0.0'], 'default'))
+      .toEqual({ target: 'v25.0.0', resolvedVersion: 'v25.0.0' })
   })
 })
 

@@ -257,8 +257,10 @@ export function selectTarget(
       : `v${best.major}.${best.minor}.${best.patch}`
 
   // prefer a moving tag matching the current granularity if it actually exists,
-  // otherwise fall back to the concrete tag we resolved
-  const tag = known.has(desired) ? desired : best.raw
+  // and, when it names one exact release, was not rejected; otherwise fall back
+  // to the concrete tag we resolved
+  const alias = known.has(desired) ? parseVersionTag(desired) : null
+  const tag = alias && (alias.segments < 3 || !options.reject?.(alias)) ? desired : best.raw
   return { tag, resolvedTag: best.raw }
 }
 

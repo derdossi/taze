@@ -432,6 +432,9 @@ export function updateTargetVersion(
     dep.currentProvenance = dep.pkgData.provenance?.[current]
     dep.diff = getDiffCached(current, target)
     dep.update = dep.diff !== null && isLessThan(current, target)
+    dep.provenanceDowngraded
+      = !!(dep.currentProvenance && !dep.targetProvenance) // trusted -> none, provenance -> none
+        || (dep.currentProvenance === 'trustedPublisher' && dep.targetProvenance === true) // trusted -> provenance
   }
   catch (e) {
     if (!forgiving)
@@ -439,11 +442,8 @@ export function updateTargetVersion(
     dep.targetVersion = dep.currentVersion
     dep.diff = 'error'
     dep.update = false
+    dep.provenanceDowngraded = false
   }
-
-  dep.provenanceDowngraded
-    = !!(dep.currentProvenance && !dep.targetProvenance) // trusted -> none, provenance -> none
-      || (dep.currentProvenance === 'trustedPublisher' && dep.targetProvenance === true) // trusted -> provenance
 }
 
 export function isUrlPackage(currentVersion: string) {

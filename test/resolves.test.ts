@@ -497,6 +497,12 @@ it('marks provenance downgrade for range specifiers', () => {
 
   expect(dep.targetProvenance).toBe('trustedPublisher')
   expect(dep.provenanceDowngraded).toBe(false)
+
+  updateTargetVersion(dep, 'not-a-semver')
+
+  expect(dep.diff).toBe('error')
+  expect(dep.update).toBe(false)
+  expect(dep.provenanceDowngraded).toBe(false)
 })
 
 it('getDiff', () => {

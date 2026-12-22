@@ -234,12 +234,21 @@ export async function fetchJsrPackageMeta(name: string, requestTimeout: number =
     return await res.json() as JsrPackageMeta
   })
 
-  return {
+  const versions: string[] = []
+  const time: Record<string, string> = {}
+  for (const [version, info] of Object.entries(meta.versions)) {
     // Yanked versions are unpublished-in-place; never offer them as targets.
-    versions: Object.entries(meta.versions)
-      .filter(([, info]) => !info?.yanked)
-      .map(([version]) => version),
+    if (info?.yanked)
+      continue
+    versions.push(version)
+    if (info?.createdAt)
+      time[version] = info.createdAt
+  }
+
+  return {
+    versions,
     tags: { latest: meta.latest },
+    time,
   }
 }
 

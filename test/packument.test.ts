@@ -190,7 +190,41 @@ it('drops yanked versions from JSR metadata', async () => {
   await expect(fetchJsrPackageMeta('@std/cli')).resolves.toEqual({
     versions: ['1.0.0', '1.0.2'],
     tags: { latest: '1.0.2' },
+    time: {},
   })
+})
+
+it('applies the maturity period to JSR versions', async () => {
+  const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString()
+  fetchMock.mockResolvedValue({
+    ok: true,
+    json: async () => ({
+      scope: 'std',
+      name: 'cli',
+      latest: '1.0.32',
+      versions: {
+        '1.0.0': {
+          createdAt: daysAgo(300),
+        },
+        '1.0.31': {
+          createdAt: daysAgo(30),
+        },
+        '1.0.32': {
+          createdAt: daysAgo(1),
+        },
+      },
+    }),
+  })
+
+  const resolved = await resolveDependency({
+    name: '@std/cli',
+    currentVersion: 'jsr:^1.0.0',
+    source: 'dependencies',
+    packageType: 'jsr',
+    update: true,
+  }, { mode: 'default', maturityPeriod: 7, force: true })
+
+  expect(resolved.targetVersion).toBe('^1.0.31')
 })
 
 it('omits integrity hashes by default and preserves them when includeIntegrity is true', async () => {

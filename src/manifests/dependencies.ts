@@ -76,7 +76,7 @@ export function parseDependency({
   // Overrides keys are not package names. `update` is decided by the include /
   // exclude filters, so it has to see the package the key points at.
   const packageName = overrideKey || isOverridesSource(type)
-    ? parseOverrideKey(name).name
+    ? parseOverrideKey(name, parents).name
     : name
   const dep: RawDep = {
     name,

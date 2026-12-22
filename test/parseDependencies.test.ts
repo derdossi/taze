@@ -328,6 +328,16 @@ describe('parseDependencies', () => {
     expect(dumpDependencies(unchanged, 'overrides')).toEqual(overrides)
   })
 
+  it('filters a nested `.` override by its parent package', () => {
+    const overrides = {
+      vite: { '.': '^7.0.0' },
+    }
+    const result = parseDependencies({ overrides }, 'overrides', name => name !== 'vite')
+    expect(result.map(dep => [dep.name, dep.update])).toEqual([
+      ['.', false],
+    ])
+  })
+
   it('parse package `peerDependencies`', () => {
     const myPackage = {
       name: '@taze/package1',

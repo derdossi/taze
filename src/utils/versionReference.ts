@@ -44,10 +44,16 @@ export function compareVersionReferences(a: ParsedVersionReference, b: ParsedVer
   // stable releases sort after their prereleases
   if (a.prerelease !== b.prerelease)
     return a.prerelease ? -1 : 1
-  const pa = coerce(a.raw, { includePrerelease: true })
-  const pb = coerce(b.raw, { includePrerelease: true })
-  return (pa?.prerelease && pb?.prerelease ? comparePrerelease(pa, pb) : 0)
-    || a.raw.localeCompare(b.raw)
+  if (a.prerelease) {
+    const pa = coerce(a.raw, { includePrerelease: true })
+    const pb = coerce(b.raw, { includePrerelease: true })
+    if (pa?.prerelease && pb?.prerelease) {
+      const pre = comparePrerelease(pa, pb)
+      if (pre)
+        return pre
+    }
+  }
+  return a.raw.localeCompare(b.raw)
 }
 
 /**

@@ -123,10 +123,16 @@ function compareParsed(a: ParsedTag, b: ParsedTag): number {
   // stable releases sort after their prereleases
   if (a.prerelease !== b.prerelease)
     return a.prerelease ? -1 : 1
-  const pa = coerce(a.raw, { includePrerelease: true })
-  const pb = coerce(b.raw, { includePrerelease: true })
-  return (pa?.prerelease && pb?.prerelease ? comparePrerelease(pa, pb) : 0)
-    || a.raw.localeCompare(b.raw)
+  if (a.prerelease) {
+    const pa = coerce(a.raw, { includePrerelease: true })
+    const pb = coerce(b.raw, { includePrerelease: true })
+    if (pa?.prerelease && pb?.prerelease) {
+      const pre = comparePrerelease(pa, pb)
+      if (pre)
+        return pre
+    }
+  }
+  return a.raw.localeCompare(b.raw)
 }
 
 /**
@@ -249,18 +255,14 @@ export function selectTarget(
   candidates.sort(compareParsed)
   const best = candidates[candidates.length - 1]
 
-  const prec = Math.min(current.segments, 3)
-  const desired = prec === 1
-    ? `v${best.major}`
-    : prec === 2
-      ? `v${best.major}.${best.minor}`
-      : `v${best.major}.${best.minor}.${best.patch}`
-
   // prefer a moving tag matching the current granularity if it actually exists,
-  // and, when it names one exact release, was not rejected; otherwise fall back
-  // to the concrete tag we resolved
-  const alias = known.has(desired) ? parseVersionTag(desired) : null
-  const tag = alias && (alias.segments < 3 || !options.reject?.(alias)) ? desired : best.raw
+  // otherwise fall back to the concrete tag we resolved
+  const desired = current.segments === 1
+    ? `v${best.major}`
+    : current.segments === 2
+      ? `v${best.major}.${best.minor}`
+      : undefined
+  const tag = desired && known.has(desired) ? desired : best.raw
   return { tag, resolvedTag: best.raw }
 }
 

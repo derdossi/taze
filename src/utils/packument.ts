@@ -1,6 +1,7 @@
 import type { NpmConfig, PackageVersionsInfoWithMetadata } from 'get-npm-meta'
 import type { JsrPackageMeta, PackageData, RetryOptions } from '../types'
 import process from 'node:process'
+import { sort } from 'verkit'
 import { resolveCacheContext } from './context'
 
 const DEFAULT_REQUEST_TIMEOUT = 5000
@@ -246,7 +247,8 @@ export async function fetchJsrPackageMeta(name: string, requestTimeout: number =
   }
 
   return {
-    versions,
+    // meta.json keys are not in version order; selection expects ascending semver.
+    versions: sort(versions),
     tags: { latest: meta.latest },
     time,
   }

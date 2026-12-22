@@ -28,7 +28,10 @@ it('keeps the in-range target of a provenance downgrade, unchecked', async () =>
   expect(dep.provenanceDowngraded).toBe(true)
 
   vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
-  const result = promptInteractive([{ resolved: [dep] } as unknown as PackageMeta], { timediff: false } as CheckOptions)
+  const pkg = {
+    resolved: [dep],
+  } as unknown as PackageMeta
+  const result = promptInteractive([pkg], { timediff: false } as CheckOptions)
   process.stdin.emit('keypress', '', { name: 'return' })
   await result
 

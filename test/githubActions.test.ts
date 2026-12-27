@@ -1,4 +1,7 @@
-import type { CheckOptions } from '../src/types'
+import type { CheckOptions, GitHubActionStyle } from '../src/types'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import process from 'node:process'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CheckPackages } from '../src'
@@ -260,5 +263,110 @@ describe('github actions writing', () => {
     // the previously sha-pinned cache action becomes a plain tag ref
     expect(output).toContain('uses: actions/cache@v4.0.0')
     expect(output).not.toContain(`actions/cache@${SHA['actions/cache']['v4.0.0']}`)
+  })
+})
+
+describe('github actions in-place edits', () => {
+  const OLD = '1111111111111111111111111111111111111111'
+  const NEW = SHA['actions/checkout'].v4
+
+  async function update(content: string, style: GitHubActionStyle = 'auto', file = '.github/workflows/ci.yml') {
+    const cwd = mkdtempSync(join(tmpdir(), 'taze-github-actions-'))
+    mkdirSync(dirname(join(cwd, file)), { recursive: true })
+    writeFileSync(join(cwd, file), content)
+    await CheckPackages({
+      ...baseOptions,
+      cwd,
+      mode: 'major',
+      write: true,
+      githubActions: { style },
+    })
+    rmSync(cwd, { recursive: true, force: true })
+    return output
+  }
+
+  it('leaves the rest of a workflow as written', async () => {
+    const workflow = (ref: string) => `on:
+  push:
+    branches: [main]
+  # manual runs
+
+  workflow_dispatch:
+
+jobs:
+    build:
+        steps:
+        -   uses: actions/checkout@${ref}
+        -   run:   echo "hello"
+        -   uses: actions/checkout@${ref}`
+
+    expect(await update(workflow('v3'))).toBe(workflow('v4'))
+  })
+
+  it('leaves the rest of a composite action as written', async () => {
+    const action = (ref: string) => `runs:
+  using: composite
+  steps: [ {uses: actions/checkout@${ref}} ]
+`
+    expect(await update(action('v3'), 'auto', 'action.yml')).toBe(action('v4'))
+  })
+
+  it('keeps CRLF line endings and a BOM', async () => {
+    expect(await update('\uFEFFsteps:\r\n  - uses: actions/checkout@v3\r\n  - run: a\r\n'))
+      .toBe('\uFEFFsteps:\r\n  - uses: actions/checkout@v4\r\n  - run: a\r\n')
+  })
+
+  it.each([
+    ['single quotes', `'actions/checkout@v3'`, `'actions/checkout@v4'`],
+    ['double quotes', `"actions/checkout@v3"`, `"actions/checkout@v4"`],
+    ['a plain subpath with a comma', 'actions/checkout/a,b@v3', 'actions/checkout/a,b@v4'],
+    ['an anchor', '&co actions/checkout@v3\n  - uses: *co', '&co actions/checkout@v4\n  - uses: *co'],
+    ['a block scalar', '>\n      actions/checkout@v3\n', '>\n      actions/checkout@v4\n'],
+    ['an unrelated comment', 'actions/checkout@v3\t# zizmor: ignore[artipacked]', 'actions/checkout@v4\t# zizmor: ignore[artipacked]'],
+    ['a comment mentioning a version', 'actions/checkout@v3 # upstream v1.9.0', 'actions/checkout@v4 # upstream v1.9.0'],
+    ['a comment starting with a version', 'actions/checkout@v3 # v3 needs node 16', 'actions/checkout@v4 # v3 needs node 16'],
+    ['a version followed by a # without a space', 'actions/checkout@v3 # v3.5.0# note', 'actions/checkout@v4 # v3.5.0# note'],
+    ['a comment on the next line', 'actions/checkout@v3\n      # note', 'actions/checkout@v4\n      # note'],
+    ['a version on a line of its own', 'actions/checkout@v3\n    # 16.4', 'actions/checkout@v4\n    # 16.4'],
+    ['a line separator in a block scalar comment', '>- # v3\u2028x\n      actions/checkout@v3', '>- # v3\u2028x\n      actions/checkout@v4'],
+  ])('keeps %s', async (_, before, after) => {
+    expect(await update(`steps:\n  - uses: ${before}`)).toBe(`steps:\n  - uses: ${after}`)
+  })
+
+  it.each([
+    ['a version', 'actions/checkout@v3 # v3.5.0', 'actions/checkout@v4'],
+    ['a version without a v', 'actions/checkout@v3 # 3.5.0', 'actions/checkout@v4'],
+    ['a version and a non-breaking space', `'actions/checkout@v3' # v3.5.0\u00A0`, `'actions/checkout@v4'`],
+    ['two versions', 'actions/checkout@v3 # v3 # v3.5.0', 'actions/checkout@v4'],
+    ['only the version', `actions/checkout@${OLD} # v3 # zizmor: ignore[artipacked]`, `actions/checkout@v4 # zizmor: ignore[artipacked]`],
+    ['text with the version of a former sha', `actions/checkout@${OLD} # pinned v3 (LTS)`, `actions/checkout@v4`],
+  ])('drops %s from the comment of a tag', async (_, before, after) => {
+    expect(await update(`steps:\n  - uses: ${before}`, 'tag')).toBe(`steps:\n  - uses: ${after}`)
+  })
+
+  it.each([
+    ['replaces text with the version', `actions/checkout@${OLD} # pinned v3 (LTS)`, `actions/checkout@${NEW} # v4`],
+    ['keeps the spacing of the comment', `actions/checkout@${OLD}  #v3`, `actions/checkout@${NEW}  #v4`],
+    ['adds the version before a comment with an old one below', 'actions/checkout@v3 # note\n      # v3.5.0', `actions/checkout@${NEW} # v4 # note`],
+    ['refreshes the version before another comment', `actions/checkout@${OLD} # v3 # zizmor: ignore[artipacked]`, `actions/checkout@${NEW} # v4 # zizmor: ignore[artipacked]`],
+    ['refreshes the version after another comment', `actions/checkout@${OLD} # since v2 # v3`, `actions/checkout@${NEW} # v4 # since v2`],
+    ['refreshes the version of a former tag', 'actions/checkout@v3 # v3.5.0', `actions/checkout@${NEW} # v4`],
+    ['adds the version before another comment', 'actions/checkout@v3 # zizmor: ignore[artipacked]', `actions/checkout@${NEW} # v4 # zizmor: ignore[artipacked]`],
+    ['refreshes the header of a block scalar', `|- # v3\n      actions/checkout@${OLD}\n`, `|- # v4\n      actions/checkout@${NEW}\n`],
+    ['adds the version to the header of a block scalar', '>\n      actions/checkout@v3\n', `> # v4\n      actions/checkout@${NEW}\n`],
+  ])('%s of a sha', async (_, before, after) => {
+    expect(await update(`steps:\n  - uses: ${before}`, 'sha')).toBe(`steps:\n  - uses: ${after}`)
+  })
+
+  it.each([
+    ['before the next key', '{ uses: actions/checkout@v3, with: { a: 1 } }', `{ uses: actions/checkout@${NEW} # v4\n      , with: { a: 1 } }`],
+    ['before the closing brace', '{ uses: actions/checkout@v3 }', `{ uses: actions/checkout@${NEW} # v4\n      }`],
+    ['before a trailing comma', '{ uses: actions/checkout@v3, }', `{ uses: actions/checkout@${NEW} # v4\n      , }`],
+    ['before a comma on the next line', '{ uses: actions/checkout@v3\n    , with: { a: 1 } }', `{ uses: actions/checkout@${NEW} # v4\n    , with: { a: 1 } }`],
+    ['with a CRLF line break', '{ uses: actions/checkout@v3 }\r', `{ uses: actions/checkout@${NEW} # v4\r\n      }\r`],
+    ['in place of one with a line separator', `{ uses: actions/checkout@${OLD}, # v3\u2028x\n      with: { a: 1 } }`, `{ uses: actions/checkout@${NEW}, # v4\n      with: { a: 1 } }`],
+    ['in place of an old one', `{ uses: actions/checkout@${OLD}, # v3\n      with: { a: 1 } }`, `{ uses: actions/checkout@${NEW}, # v4\n      with: { a: 1 } }`],
+  ])('writes the version comment in a flow mapping %s', async (_, before, after) => {
+    expect(await update(`steps:\n  - ${before}\n`, 'sha')).toBe(`steps:\n  - ${after}\n`)
   })
 })

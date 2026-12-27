@@ -436,9 +436,13 @@ export interface GitHubActionMeta extends BasePackageMeta {
    */
   raw: Record<string, unknown>
   /**
-   * Raw YAML Document, used to update `uses:` references in place
+   * Raw YAML Document
    */
   yamlDocument: Document
+  /**
+   * Original file content, in which `uses:` references are updated in place
+   */
+  content: string
 }
 
 export interface NodeVersionMeta extends BasePackageMeta {

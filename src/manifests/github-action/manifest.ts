@@ -1,4 +1,4 @@
-import type { Scalar } from 'yaml'
+import type { Document, Scalar } from 'yaml'
 import type { CommonOptions, GitHubActionMeta, PackageMeta, RawDep, ResolvedDepChange } from '../../types'
 import type { Manifest } from '../types'
 import { existsSync } from 'node:fs'
@@ -61,53 +61,68 @@ async function loadGitHubActionsFiles(options: CommonOptions): Promise<string[]>
   ].sort((a, b) => a.localeCompare(b))
 }
 
+interface Source {
+  content: string
+  /** every `uses:` value, in file order */
+  nodes: Scalar<string>[]
+}
+
+// what the nodes' ranges refer to, by document as copies of a package share it
+const sources = new WeakMap<Document, Source>()
+
+async function parseSource(content: string): Promise<Source & { doc: Document.Parsed }> {
+  const { isScalar, parseDocument, visit } = await import('yaml')
+  const doc = parseDocument(content)
+  const nodes: Scalar<string>[] = []
+
+  visit(doc, {
+    Pair(_, { key, value }: any) {
+      if (key?.value === 'uses' && isScalar(value) && typeof value.value === 'string')
+        nodes.push(value as Scalar<string>)
+    },
+  })
+
+  return { doc, content, nodes }
+}
+
 async function loadGitHubAction(
   relative: string,
   options: CommonOptions,
   shouldUpdate: (name: string) => boolean,
 ): Promise<PackageMeta[]> {
   const filepath = resolve(options.cwd ?? '', relative)
-  const [content, { isScalar, parseDocument: parseYaml, visit }] = await Promise.all([
-    fs.readFile(filepath, 'utf-8'),
-    import('yaml'),
-  ])
-  const doc = parseYaml(content)
+  const { doc, content, nodes } = await parseSource(await fs.readFile(filepath, 'utf-8'))
 
   if (doc.errors.length)
     return []
 
   const deps: RawDep[] = []
 
-  visit(doc, {
-    Pair(_, pair: any) {
-      const key = pair.key
-      const value = pair.value
-      if (!key || key.value !== 'uses' || !isScalar(value) || typeof value.value !== 'string')
-        return
+  for (const node of nodes) {
+    const parsed = parseUses(node.value, node.comment)
+    if (!parsed)
+      continue
 
-      const parsed = parseUses(value.value, value.comment)
-      if (!parsed)
-        return
-
-      deps.push({
-        name: parsed.repo,
-        currentVersion: parsed.tag,
-        source: 'github-actions',
-        packageType: 'github-actions',
-        update: shouldUpdate(parsed.repo),
-        githubAction: {
-          repo: parsed.repo,
-          subpath: parsed.subpath,
-          style: parsed.style,
-          sha: parsed.sha,
-          node: value as Scalar,
-        },
-      })
-    },
-  })
+    deps.push({
+      name: parsed.repo,
+      currentVersion: parsed.tag,
+      source: 'github-actions',
+      packageType: 'github-actions',
+      update: shouldUpdate(parsed.repo),
+      githubAction: {
+        repo: parsed.repo,
+        subpath: parsed.subpath,
+        style: parsed.style,
+        sha: parsed.sha,
+        node,
+      },
+    })
+  }
 
   if (!deps.length)
     return []
+
+  sources.set(doc, { content, nodes })
 
   return [
     {
@@ -121,7 +136,6 @@ async function loadGitHubAction(
         return doc.toJS() as Record<string, unknown>
       },
       yamlDocument: doc,
-      content,
       deps,
       resolved: [],
     } satisfies GitHubActionMeta,
@@ -136,9 +150,11 @@ const VERSION_COMMENT_RE = /(?<!\s)\s+#\s*(?:v\d|\d+\.\d)[\w.+-]*(?:\s*$|(?=[ \t
  * other comment.
  */
 function updateComment(comment: string, dep: ResolvedDepChange, pin: boolean): string {
+  // not `dep.githubAction.style`, as an earlier write may have changed it
+  const { value, comment: current } = dep.githubAction!.node!
   let rest = comment.replace(VERSION_COMMENT_RE, '')
   // the version of a SHA pin is inside other text, which would be stale now
-  if (rest === comment && dep.githubAction!.style === 'sha')
+  if (rest === comment && parseUses(value as string, current)?.sha)
     rest = ''
   if (!pin)
     return rest
@@ -198,7 +214,8 @@ async function writeGitHubAction(
     throw new Error('Package type is not supported')
 
   const configuredStyle = resolveGitHubActionStyle(options)
-  let content = pkg.content
+  const source = sources.get(pkg.yamlDocument)
+  let content: string | undefined
 
   // from the end of the file, so that the ranges of earlier nodes stay valid
   const position = (dep: RawDep) => dep.githubAction?.node?.range?.[0] ?? 0
@@ -218,15 +235,24 @@ async function writeGitHubAction(
     if (pin && !targetSha)
       continue // cannot pin without a resolved SHA; leave untouched
 
+    if (!source)
+      throw new Error('Package was not loaded from a file')
+
     const value = formatUses(repo, subpath, pin
       ? targetSha!
       : dep.targetVersion)
-    node.value = value
-    content = await replaceUses(content, node, value, comment => updateComment(comment, dep, pin))
+    content = await replaceUses(content ?? source.content, node, value, comment => updateComment(comment, dep, pin))
   }
 
-  if (content !== pkg.content)
-    await fs.writeFile(pkg.filepath, content, 'utf-8')
+  if (!source || content === undefined)
+    return
+
+  const { nodes } = await parseSource(content)
+  await fs.writeFile(pkg.filepath, content, 'utf-8')
+
+  // only now, so that a failed write leaves no trace in the next one
+  source.content = content
+  source.nodes.forEach((node, i) => Object.assign(node, { comment: undefined }, nodes[i]))
 }
 
 export const githubActionsManifest: Manifest = {
